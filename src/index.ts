@@ -11,6 +11,7 @@ import { PROVIDER_ID, messageContentToText, convertPiMessages } from "./convert.
 import { DEBUG_LOG_PATH, DIAG_LOG_PATH } from "./log-paths.js";
 import { applyLongContext, buildModels, claudeCodeModelId, type LongContextSettings, resolveModel as _resolveModel } from "./models.js";
 import { MCP_SERVER_NAME, MCP_TOOL_PREFIX, renderSkillsBlock } from "./skills.js";
+import { providerSystemPrompt } from "./system-prompt.js";
 import { verifyWrittenSession as _verifyWrittenSession } from "./session-verify.js";
 import { extractAllToolResults as _extractAllToolResults, type McpResult } from "./extract-tool-results.js";
 import { QueryContext, ctx } from "./query-state.js";
@@ -66,6 +67,10 @@ const CC_CHILD_ENV = {
 // paths; "**/CLAUDE.md" covers the user, ancestor, project and .claude/ copies,
 // while rules need their own. Managed/policy memory is not excludable by design.
 const CLAUDE_MD_EXCLUDES = ["**/CLAUDE.md", "**/.claude/rules/**"];
+
+// Claude Code loads AGENTS.md too, which the provider path already forwards from Pi.
+// AskClaude forwards no context files, so it keeps Claude Code's copy.
+const PROVIDER_MD_EXCLUDES = [...CLAUDE_MD_EXCLUDES, "**/AGENTS.md"];
 
 // Ensure the debug log directory exists when debug is enabled
 if (DEBUG) {
@@ -1829,15 +1834,18 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 	// recorded keys: under a forced prompt the transcript head is projected via
 	// transformContext after turn_start, so ctx.getSystemPrompt() is not the head.
 	let promptCapture: PromptCapture | undefined;
-	let systemPromptAppend: string | undefined;
+	let systemPromptText: string | undefined;
+	const hasCodemode = mcpTools.some((tool) => tool.name === "codemode");
 	try {
 		if (providerSettings.systemPrompt === "pi") {
-			systemPromptAppend = context.systemPrompt;
+			systemPromptText = context.systemPrompt;
 		} else {
 			promptCapture = promptCaptures.resolveOrDerive(context.systemPrompt);
-			systemPromptAppend = promptCapture
+			// Pi can hide read's declaration and leave it reachable from codemode. The capture
+			// carries skills only when read is selected, so codemode is a reader whenever it has any.
+			systemPromptText = promptCapture
 				? projectPromptCapture(promptCapture, {
-					skillReadTool: mcpTools.some((tool) => tool.name === "read") ? "mcp" : "none",
+					skillReadTool: mcpTools.some((tool) => tool.name === "read") ? "mcp" : hasCodemode ? "codemode" : "none",
 				})
 				: undefined;
 		}
@@ -1991,15 +1999,10 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 		// AskClaude keeps CC's native tools and its guidance — unaffected.
 		settings: {
 			...claudeCodeSettings(providerSettings),
-			claudeMdExcludes: CLAUDE_MD_EXCLUDES,
+			claudeMdExcludes: PROVIDER_MD_EXCLUDES,
 			includeGitInstructions: false,
 		},
-		systemPrompt: providerSettings.systemPrompt === "pi"
-			? { type: "custom", prompt: systemPromptAppend ?? "", snapshot: false }
-			: {
-				type: "preset", preset: "claude_code",
-				append: systemPromptAppend ? systemPromptAppend : undefined,
-			},
+		systemPrompt: providerSystemPrompt(providerSettings.systemPrompt, systemPromptText, { codemode: hasCodemode }),
 		extraArgs,
 		...(effort ? { effort } : {}),
 		...(mcpServers ? { mcpServers } : {}),
@@ -2426,6 +2429,7 @@ export default function (pi: ExtensionAPI) {
 		contextFiles?: { path: string; content: string }[];
 		skills?: Parameters<typeof promptCaptures.record>[1]["skills"];
 		selectedTools?: string[];
+		sections?: Record<string, string>;
 	} | undefined) {
 		if (!systemPrompt) return;
 		const hasRead = !options?.selectedTools || options.selectedTools.includes("read");
@@ -2434,6 +2438,7 @@ export default function (pi: ExtensionAPI) {
 			append: options?.appendSystemPrompt,
 			contextFiles: options?.contextFiles ?? [],
 			skills: hasRead ? options?.skills ?? [] : [],
+			mcpServers: options?.sections?.mcp_servers,
 		}, source);
 	}
 	pi.on("before_agent_start", (event) => {
