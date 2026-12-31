@@ -11,6 +11,8 @@ export type PromptCaptureInput = {
 	append?: string;
 	contextFiles: { path: string; content: string }[];
 	skills: Skill[];
+	/** Pi's list of MCP servers whose tools are not declared to the model. */
+	mcpServers?: string;
 };
 
 type InheritedPrompt = {
@@ -87,6 +89,7 @@ export class PromptCaptures {
 		capture.append = input.append;
 		capture.contextFiles = input.contextFiles.map((file) => ({ ...file }));
 		capture.skills = [...input.skills];
+		capture.mcpServers = input.mcpServers;
 		capture.source = source;
 		if (!existing || customChanged) {
 			capture.inherited = this.findInheritedPrompts(systemPrompt, input.custom);
@@ -264,8 +267,11 @@ export class PromptCaptures {
 /** Pi's own preamble, the first section of every prompt pi renders for a session
  *  without a custom prompt. Machine-generated, so operator text never carries it;
  *  forwarding it makes Claude Code's subscription path read the request as a
- *  third-party app. */
-export const PI_PREAMBLE = "You are an expert coding assistant operating inside pi";
+ *  third-party app. One entry per wording pi has shipped. */
+export const PI_PREAMBLES = [
+	"You are an expert coding assistant operating inside pi",
+	"You are a coding assistant running inside pi", // pi 1.12
+];
 
 /** Both doc paths from pi's documentation-routing line. Anthropic's subscription gate
  *  rejects a system prompt carrying both, while either alone passes (issues #883, #88). */
@@ -343,6 +349,9 @@ function projectCapture(
 		if (context) parts.push({ label: "the project context block", text: context });
 		const skills = renderSkillsBlock(ownSkills, options.skillReadTool);
 		if (skills) parts.push({ label: "the skills block", text: skills });
+		if (capture.mcpServers && !capture.inherited.some((edge) => edge.parent.mcpServers === capture.mcpServers)) {
+			parts.push({ label: "the MCP server list", text: `<mcp_servers>\n${capture.mcpServers}\n</mcp_servers>` });
+		}
 		if (custom) parts.push({ label: "the custom prompt", text: custom });
 		if (capture.append) parts.push({ label: "the appended instructions", text: capture.append });
 		assertSendablePrompt(parts, capture);
@@ -355,9 +364,11 @@ function projectCapture(
 function assertSendablePrompt(parts: readonly PromptPart[], capture: PromptCapture): void {
 	const findings: string[] = [];
 	for (const { label, text } of parts) {
-		const offset = preambleAtLineStart(text);
-		if (offset !== -1) {
-			findings.push(`pi's preamble ("${PI_PREAMBLE}") in ${label}, at offset ${offset} of ${text.length} chars`);
+		for (const preamble of PI_PREAMBLES) {
+			const offset = preambleAtLineStart(text, preamble);
+			if (offset !== -1) {
+				findings.push(`pi's preamble ("${preamble}") in ${label}, at offset ${offset} of ${text.length} chars`);
+			}
 		}
 		// The pair has to co-occur in one part; the two phrases split across parts are not detected.
 		if (ANTHROPIC_THIRD_PARTY_TRIGGERS.every((trigger) => text.includes(trigger))) {
@@ -380,8 +391,8 @@ function assertSendablePrompt(parts: readonly PromptPart[], capture: PromptCaptu
 
 /** Offset of pi's preamble at the start of a line, or -1. Mid-line mentions are someone
  *  describing pi's prompt, not pi's prompt. */
-function preambleAtLineStart(text: string): number {
-	for (let offset = text.indexOf(PI_PREAMBLE); offset !== -1; offset = text.indexOf(PI_PREAMBLE, offset + PI_PREAMBLE.length)) {
+function preambleAtLineStart(text: string, preamble: string): number {
+	for (let offset = text.indexOf(preamble); offset !== -1; offset = text.indexOf(preamble, offset + preamble.length)) {
 		if (offset === 0 || text[offset - 1] === "\n") return offset;
 	}
 	return -1;

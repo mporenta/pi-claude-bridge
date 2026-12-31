@@ -23,8 +23,9 @@ export interface Config {
 	};
 	/** Low-level Claude Agent SDK plumbing. Most users won't need these. */
 	provider?: {
-		/** Use Pi's assembled system prompt instead of the Claude Code preset. */
-		systemPrompt?: "claude_code" | "pi";
+		/** Provider system prompt: Claude Code's preset (default), the bridge's own short
+		 *  prompt ("custom"), or Pi's assembled prompt ("pi"). */
+		systemPrompt?: "claude_code" | "custom" | "pi";
 		strictMcpConfig?: boolean;
 		autoMemoryEnabled?: boolean;
 		pathToClaudeCodeExecutable?: string;

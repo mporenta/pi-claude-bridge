@@ -4,7 +4,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { PI_PREAMBLE, projectPromptCapture, PromptCaptures } from "../src/prompt-capture.js";
+import { PI_PREAMBLES, projectPromptCapture, PromptCaptures } from "../src/prompt-capture.js";
+
+const [PI_PREAMBLE] = PI_PREAMBLES;
 
 const PI_SYSTEM_PROMPT = fileURLToPath(new URL("../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js", import.meta.url));
 
@@ -13,23 +15,25 @@ function capture(overrides = {}) {
 }
 
 describe("prompt guard", () => {
-	it("throws when a recorded custom prompt carries pi's preamble at a line start", () => {
-		const captures = new PromptCaptures();
-		captures.record("leaking prompt", capture({
-			custom: `${PI_PREAMBLE}, a coding agent harness.\n\n<tools>\n- read: Read a file\n</tools>`,
-		}), "before_agent_start");
-		const found = captures.resolve("leaking prompt");
-		assert.ok(found);
+	for (const preamble of PI_PREAMBLES) {
+		it(`throws when a recorded custom prompt starts a line with "${preamble}"`, () => {
+			const captures = new PromptCaptures();
+			captures.record("leaking prompt", capture({
+				custom: `${preamble}, a coding agent harness.\n\n<tools>\n- read: Read a file\n</tools>`,
+			}), "before_agent_start");
+			const found = captures.resolve("leaking prompt");
+			assert.ok(found);
 
-		assert.throws(() => projectPromptCapture(found, { skillReadTool: "none" }), (error) => {
-			assert.ok(error instanceof Error);
-			assert.ok(error.message.includes(PI_PREAMBLE));
-			assert.match(error.message, /offset 0 of \d+ chars/);
-			assert.match(error.message, /Capture: before_agent_start/);
-			assert.match(error.message, /Compatibility with other extensions/);
-			return true;
+			assert.throws(() => projectPromptCapture(found, { skillReadTool: "none" }), (error) => {
+				assert.ok(error instanceof Error);
+				assert.ok(error.message.includes(preamble));
+				assert.match(error.message, /offset 0 of \d+ chars/);
+				assert.match(error.message, /Capture: before_agent_start/);
+				assert.match(error.message, /Compatibility with other extensions/);
+				return true;
+			});
 		});
-	});
+	}
 
 	it("checks the custom text after replacing a matched inherited prompt", () => {
 		const captures = new PromptCaptures();
@@ -95,8 +99,8 @@ describe("prompt guard", () => {
 		const { buildSystemPrompt } = await import(PI_SYSTEM_PROMPT);
 		const harness = buildSystemPrompt({ cwd: "/tmp" });
 		assert.ok(
-			harness.includes(PI_PREAMBLE),
-			"pi reworded its preamble, so the harness guard matches nothing; update PI_PREAMBLE in src/prompt-capture.ts",
+			PI_PREAMBLES.some((preamble) => harness.includes(preamble)),
+			"pi reworded its preamble, so the harness guard matches nothing; add it to PI_PREAMBLES in src/prompt-capture.ts",
 		);
 		for (const trigger of ["docs/custom-provider.md", "docs/packages.md"]) {
 			assert.ok(
@@ -108,7 +112,7 @@ describe("prompt guard", () => {
 		// presence mean "this prompt carries pi's harness or its gate fingerprint".
 		const custom = buildSystemPrompt({ cwd: "/tmp", customPrompt: "custom" });
 		assert.ok(
-			!custom.includes(PI_PREAMBLE) && !custom.includes("docs/packages.md"),
+			!PI_PREAMBLES.some((preamble) => custom.includes(preamble)) && !custom.includes("docs/packages.md"),
 			"pi now emits its harness alongside a custom prompt, so these strings no longer imply a leak",
 		);
 	});

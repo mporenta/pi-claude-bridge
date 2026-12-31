@@ -3,6 +3,10 @@
 ## UNRELEASED
 
 - **Add: Pi SDK system prompt** — Set `claudeBridge.provider.systemPrompt` to `"pi"` in the nearest `.pi/agent/settings.json` or `.pi/settings.json` to pass Pi's assembled default prompt, loaded context, skills, and appended instructions to both the provider and AskClaude instead of the Claude Code preset.
+- **Add: custom system prompt** — Set `provider.systemPrompt` to `"custom"` to replace the Claude Code preset with a short prompt from the bridge, followed by your context files, skills, MCP server list and instructions. AskClaude keeps the preset.
+- **Fix: skills missing when pi hides `read` behind codemode** — The bridge forwarded skills only when `read` was declared to the model. It now forwards them when `codemode` can reach `read`, and says how to open them. Pi's MCP server list is forwarded too.
+- **Fix: `AGENTS.md` sent twice** — Claude Code loaded its own copy next to the one the bridge forwards from pi.
+- **Fix: recognize pi 1.12's preamble** — The check that stops pi's own prompt text from being sent matched only the older wording.
 
 ## 0.9.1 — 2026-09-30
 
